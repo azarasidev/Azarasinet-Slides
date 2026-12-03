@@ -4,6 +4,7 @@ const PORT = process.env.PORT || 3000;
 const UPSTASH_URL = (process.env.UPSTASH_URL || '').replace(/\/$/, '');
 const UPSTASH_TOKEN = process.env.UPSTASH_TOKEN || '';
 const POST_KEY = process.env.POST_KEY || '';
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_SLIDES = 10;
 const MAX_IMAGE_BYTES = 900 * 1024; // base64-decoded cap
 
@@ -102,6 +103,45 @@ const server = http.createServer(async (req, res) => {
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, id }));
+    }
+
+    if (url.pathname === '/admin' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(ADMIN_PAGE);
+    }
+
+    if (url.pathname === '/api/admin/images' && req.method === 'GET') {
+      if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+      const index = await getIndex();
+      const out = [];
+      for (const id of index) {
+        const meta = await redis(['GET', `azarasi-slides-meta:${id}`]);
+        if (meta) out.push(JSON.parse(meta));
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ images: out }));
+    }
+
+    if (url.pathname === '/api/admin/del' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req));
+      if (!ADMIN_KEY || body.key !== ADMIN_KEY) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+      const id = String(body.id || '').replace(/[^a-zA-Z0-9-]/g, '');
+      if (!id) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'no id' }));
+      }
+      const index = (await getIndex()).filter((x) => x !== id);
+      await redis(['SET', 'azarasi-slides-index', JSON.stringify(index)]);
+      await redis(['DEL', `azarasi-slides-img:${id}`]);
+      await redis(['DEL', `azarasi-slides-meta:${id}`]);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
     }
 
     if (url.pathname === '/' && req.method === 'GET') {
@@ -224,6 +264,78 @@ document.getElementById('send').addEventListener('click', async () => {
   btn.disabled = false;
 });
 loadGallery();
+</script>
+</body>
+</html>`;
+
+const ADMIN_PAGE = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>管理 | Azarasinet スクショ投稿</title>
+<style>
+  body { font-family: sans-serif; background: #f6f8fa; color: #1f2328; margin: 0; }
+  header { background: #16324f; color: #fff; padding: 14px 20px; font-weight: bold; }
+  main { max-width: 880px; margin: 20px auto; padding: 0 16px; }
+  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+  input[type=password] { padding: 8px; border: 1px solid #d0d7de; border-radius: 6px; width: 240px; }
+  button { background: #16324f; color: #fff; border: 0; padding: 9px 18px; border-radius: 6px; cursor: pointer; }
+  button.del { background: #b62324; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+  figure { margin: 0; }
+  figure img { width: 100%; border-radius: 6px; border: 1px solid #d0d7de; }
+  figcaption { font-size: 12px; color: #57606a; margin: 4px 0 6px; word-break: break-all; }
+</style>
+</head>
+<body>
+<header>Azarasinet スクショ投稿 — 管理</header>
+<main>
+  <div class="card">
+    <label>管理キー</label><br>
+    <input type="password" id="key" placeholder="管理キー">
+    <button id="load">読み込む</button>
+    <div id="msg" style="margin-top:8px; color:#b62324;"></div>
+  </div>
+  <div class="card">
+    <div style="font-weight:bold; margin-bottom:10px;">投稿一覧（新しい順）</div>
+    <div class="grid" id="list"></div>
+  </div>
+</main>
+<script>
+const key = () => document.getElementById('key').value;
+async function loadList() {
+  const msg = document.getElementById('msg');
+  const r = await fetch('/api/admin/images?key=' + encodeURIComponent(key()));
+  if (!r.ok) { msg.textContent = 'キーが違います'; return; }
+  msg.textContent = '';
+  const j = await r.json();
+  const g = document.getElementById('list');
+  g.innerHTML = '';
+  j.images.forEach((im) => {
+    const fig = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = '/img/' + im.id; img.loading = 'lazy';
+    const cap = document.createElement('figcaption');
+    cap.textContent = im.name + (im.caption ? '「' + im.caption + '」' : '') + ' / ' + new Date(im.at).toLocaleString('ja-JP');
+    const btn = document.createElement('button');
+    btn.className = 'del'; btn.textContent = '削除';
+    btn.addEventListener('click', async () => {
+      if (!confirm('この投稿を削除しますか？')) return;
+      const rr = await fetch('/api/admin/del', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: key(), id: im.id }),
+      });
+      const jj = await rr.json();
+      if (jj.ok) loadList(); else alert('削除に失敗しました');
+    });
+    fig.appendChild(img); fig.appendChild(cap); fig.appendChild(btn);
+    g.appendChild(fig);
+  });
+  if (!j.images.length) g.textContent = '投稿がありません';
+}
+document.getElementById('load').addEventListener('click', loadList);
 </script>
 </body>
 </html>`;
