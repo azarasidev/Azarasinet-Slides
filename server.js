@@ -157,8 +157,6 @@ const PAGE = `<!DOCTYPE html>
     <input type="text" id="name" maxlength="30" placeholder="名無しのアザラシ">
     <label>ひとこと（任意）</label>
     <input type="text" id="caption" maxlength="60" placeholder="例：スポーン地点の夕日">
-    <label>合言葉（必須）</label>
-    <input type="password" id="key" placeholder="Discordで配布している合言葉">
     <br><button id="send">投稿する</button>
     <div id="msg"></div>
   </div>
@@ -216,7 +214,7 @@ document.getElementById('send').addEventListener('click', async () => {
         image: jpegData,
         name: document.getElementById('name').value,
         caption: document.getElementById('caption').value,
-        key: document.getElementById('key').value,
+        key: '',
       }),
     });
     const j = await r.json();
