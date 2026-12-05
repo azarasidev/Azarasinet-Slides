@@ -6,6 +6,7 @@ const UPSTASH_TOKEN = process.env.UPSTASH_TOKEN || '';
 const POST_KEY = process.env.POST_KEY || '';
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const MAX_SLIDES = 10;
+const MAX_ARCHIVE = 200;
 const MAX_IMAGE_BYTES = 900 * 1024; // base64-decoded cap
 
 async function redis(cmd) {
@@ -23,6 +24,38 @@ async function getIndex() {
   const v = await redis(['GET', 'azarasi-slides-index']);
   if (!v) return [];
   try { return JSON.parse(v); } catch { return []; }
+}
+
+async function getArchiveIndex() {
+  const v = await redis(['GET', 'azarasi-slides-archive-index']);
+  if (!v) return [];
+  try { return JSON.parse(v); } catch { return []; }
+}
+
+async function metasFor(index) {
+  const out = [];
+  for (const id of index) {
+    const meta = await redis(['GET', `azarasi-slides-meta:${id}`]);
+    if (meta) out.push(JSON.parse(meta));
+  }
+  return out;
+}
+
+// Move ids into the archive index. `ids` is newest-first (the order the
+// active index keeps); the archive index is also newest-first, with the
+// most recently archived at the front. Beyond MAX_ARCHIVE, the oldest
+// archived posts are permanently deleted.
+async function archiveIds(ids) {
+  if (!ids.length) return;
+  const batch = ids.filter((id, i) => ids.indexOf(id) === i);
+  const archive = (await getArchiveIndex()).filter((id) => !batch.includes(id));
+  const merged = batch.concat(archive);
+  const dropped = merged.splice(MAX_ARCHIVE);
+  await redis(['SET', 'azarasi-slides-archive-index', JSON.stringify(merged)]);
+  for (const old of dropped) {
+    await redis(['DEL', `azarasi-slides-img:${old}`]);
+    await redis(['DEL', `azarasi-slides-meta:${old}`]);
+  }
 }
 
 function readBody(req) {
@@ -48,12 +81,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/images' && req.method === 'GET') {
-      const index = await getIndex();
-      const out = [];
-      for (const id of index) {
-        const meta = await redis(['GET', `azarasi-slides-meta:${id}`]);
-        if (meta) out.push(JSON.parse(meta));
-      }
+      const out = await metasFor(await getIndex());
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ images: out }));
     }
@@ -97,10 +125,7 @@ const server = http.createServer(async (req, res) => {
       index.unshift(id);
       const removed = index.splice(MAX_SLIDES);
       await redis(['SET', 'azarasi-slides-index', JSON.stringify(index)]);
-      for (const old of removed) {
-        await redis(['DEL', `azarasi-slides-img:${old}`]);
-        await redis(['DEL', `azarasi-slides-meta:${old}`]);
-      }
+      await archiveIds(removed);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ ok: true, id }));
     }
@@ -115,14 +140,45 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(401, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'unauthorized' }));
       }
-      const index = await getIndex();
-      const out = [];
-      for (const id of index) {
-        const meta = await redis(['GET', `azarasi-slides-meta:${id}`]);
-        if (meta) out.push(JSON.parse(meta));
-      }
+      const out = await metasFor(await getIndex());
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ images: out }));
+    }
+
+    if (url.pathname === '/api/admin/archive' && req.method === 'GET') {
+      if (!ADMIN_KEY || url.searchParams.get('key') !== ADMIN_KEY) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+      const out = await metasFor(await getArchiveIndex());
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ images: out }));
+    }
+
+    if (url.pathname === '/api/admin/restore' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req));
+      if (!ADMIN_KEY || body.key !== ADMIN_KEY) {
+        res.writeHead(401, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'unauthorized' }));
+      }
+      const id = String(body.id || '').replace(/[^a-zA-Z0-9-]/g, '');
+      if (!id) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'no id' }));
+      }
+      const archive = await getArchiveIndex();
+      if (!archive.includes(id)) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'not in archive' }));
+      }
+      await redis(['SET', 'azarasi-slides-archive-index', JSON.stringify(archive.filter((x) => x !== id))]);
+      const index = (await getIndex()).filter((x) => x !== id);
+      index.unshift(id);
+      const removed = index.splice(MAX_SLIDES);
+      await redis(['SET', 'azarasi-slides-index', JSON.stringify(index)]);
+      await archiveIds(removed);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ ok: true }));
     }
 
     if (url.pathname === '/api/admin/del' && req.method === 'POST') {
@@ -138,6 +194,8 @@ const server = http.createServer(async (req, res) => {
       }
       const index = (await getIndex()).filter((x) => x !== id);
       await redis(['SET', 'azarasi-slides-index', JSON.stringify(index)]);
+      const archive = (await getArchiveIndex()).filter((x) => x !== id);
+      await redis(['SET', 'azarasi-slides-archive-index', JSON.stringify(archive)]);
       await redis(['DEL', `azarasi-slides-img:${id}`]);
       await redis(['DEL', `azarasi-slides-meta:${id}`]);
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -189,7 +247,7 @@ const PAGE = `<!DOCTYPE html>
 <main>
   <div class="card">
     <div>マイクラのスクリーンショットを投稿すると、Azarasinetのライブ配信でスライドショー表示されます。</div>
-    <p class="note">表示されるのは新しい順の10枚まで。11枚目が投稿されると、いちばん古いものから消えていきます。</p>
+    <p class="note">表示されるのは新しい順の10枚まで。11枚目が投稿されると、いちばん古いものはアーカイブに移ります（消えません）。</p>
     <label>画像（必須）</label>
     <input type="file" id="file" accept="image/*">
     <img id="preview" alt="">
@@ -298,12 +356,53 @@ const ADMIN_PAGE = `<!DOCTYPE html>
     <div id="msg" style="margin-top:8px; color:#b62324;"></div>
   </div>
   <div class="card">
-    <div style="font-weight:bold; margin-bottom:10px;">投稿一覧（新しい順）</div>
+    <div style="font-weight:bold; margin-bottom:10px;">投稿一覧（スライド表示中・新しい順）</div>
     <div class="grid" id="list"></div>
+  </div>
+  <div class="card">
+    <div style="font-weight:bold; margin-bottom:10px;">アーカイブ（スライドから外れた投稿）</div>
+    <div class="grid" id="archive"></div>
   </div>
 </main>
 <script>
 const key = () => document.getElementById('key').value;
+function card(im, archived) {
+  const fig = document.createElement('figure');
+  const img = document.createElement('img');
+  img.src = '/img/' + im.id; img.loading = 'lazy';
+  const cap = document.createElement('figcaption');
+  cap.textContent = im.name + (im.caption ? '「' + im.caption + '」' : '') + ' / ' + new Date(im.at).toLocaleString('ja-JP');
+  fig.appendChild(img); fig.appendChild(cap);
+  if (archived) {
+    const rb = document.createElement('button');
+    rb.textContent = 'スライドに戻す';
+    rb.addEventListener('click', async () => {
+      const rr = await fetch('/api/admin/restore', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: key(), id: im.id }),
+      });
+      const jj = await rr.json();
+      if (jj.ok) loadList(); else alert('戻せませんでした');
+    });
+    fig.appendChild(rb);
+  }
+  const btn = document.createElement('button');
+  btn.className = 'del'; btn.textContent = archived ? '完全に削除' : '削除';
+  btn.style.marginLeft = archived ? '6px' : '0';
+  btn.addEventListener('click', async () => {
+    if (!confirm('この投稿を完全に削除しますか？')) return;
+    const rr = await fetch('/api/admin/del', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key(), id: im.id }),
+    });
+    const jj = await rr.json();
+    if (jj.ok) loadList(); else alert('削除に失敗しました');
+  });
+  fig.appendChild(btn);
+  return fig;
+}
 async function loadList() {
   const msg = document.getElementById('msg');
   const r = await fetch('/api/admin/images?key=' + encodeURIComponent(key()));
@@ -312,28 +411,14 @@ async function loadList() {
   const j = await r.json();
   const g = document.getElementById('list');
   g.innerHTML = '';
-  j.images.forEach((im) => {
-    const fig = document.createElement('figure');
-    const img = document.createElement('img');
-    img.src = '/img/' + im.id; img.loading = 'lazy';
-    const cap = document.createElement('figcaption');
-    cap.textContent = im.name + (im.caption ? '「' + im.caption + '」' : '') + ' / ' + new Date(im.at).toLocaleString('ja-JP');
-    const btn = document.createElement('button');
-    btn.className = 'del'; btn.textContent = '削除';
-    btn.addEventListener('click', async () => {
-      if (!confirm('この投稿を削除しますか？')) return;
-      const rr = await fetch('/api/admin/del', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: key(), id: im.id }),
-      });
-      const jj = await rr.json();
-      if (jj.ok) loadList(); else alert('削除に失敗しました');
-    });
-    fig.appendChild(img); fig.appendChild(cap); fig.appendChild(btn);
-    g.appendChild(fig);
-  });
+  j.images.forEach((im) => g.appendChild(card(im, false)));
   if (!j.images.length) g.textContent = '投稿がありません';
+  const ra = await fetch('/api/admin/archive?key=' + encodeURIComponent(key()));
+  const ja = await ra.json();
+  const ga = document.getElementById('archive');
+  ga.innerHTML = '';
+  (ja.images || []).forEach((im) => ga.appendChild(card(im, true)));
+  if (!ja.images || !ja.images.length) ga.textContent = 'アーカイブは空です';
 }
 document.getElementById('load').addEventListener('click', loadList);
 </script>
