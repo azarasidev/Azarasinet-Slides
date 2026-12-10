@@ -261,12 +261,16 @@ const CHROME_CSS = `
   a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.15em; }
   a:hover { color: var(--ink); }
   img { max-width: 100%; }
-  .topbar { border-bottom: 1px solid var(--line); font-size: 0.82rem; line-height: 1.5; }
+  /* 全サービス共通の上部バー（SMP公式サイトと同形式）＋サイト内リンク */
+  .topbar { background: #112460; color: #fff; border-bottom: 1px solid var(--line);
+            font-size: 0.82rem; line-height: 1.5; }
   .topbar-inner {
-    max-width: 1060px; margin: 0 auto; padding: 0.55rem 1.5rem;
-    display: flex; flex-wrap: wrap; gap: 0.2rem 1.6rem; align-items: center;
+    max-width: 1060px; margin: 0 auto; padding: 10px 1.5rem;
+    display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; align-items: center;
   }
-  .topbar-icon { display: block; width: 30px; height: 30px; border-radius: 20%; }
+  .topbar-icon { display: block; width: 30px; height: 30px; border-radius: 20%; flex: 0 0 auto; }
+  .topbar-wordmark { display: block; height: 26px; width: auto; max-width: 45vw; }
+  .topbar-title { font-size: 1rem; font-weight: 700; white-space: nowrap; margin-right: 0.6rem; }
   .topbar a { white-space: nowrap; }
   .topbar .spacer { flex: 1; }
   .wrap { max-width: 1060px; margin: 0 auto; padding: 0 1.5rem; }
@@ -311,7 +315,8 @@ const CHROME_CSS = `
   footer p { margin: 0; }
   @media (max-width: 720px) {
     .wrap { padding: 0 1.15rem; }
-    .topbar-inner { padding-left: 1.15rem; padding-right: 1.15rem; }
+    .topbar-inner { padding: 8px 1.15rem; gap: 0.2rem 0.8rem; }
+    .topbar-wordmark { height: 22px; max-width: 34vw; }
     .hero { padding-top: 2.2rem; }
     section { margin-top: 2.6rem; }
   }
@@ -319,7 +324,9 @@ const CHROME_CSS = `
 
 const TOPBAR = `<nav class="topbar" aria-label="サイト内リンク">
   <div class="topbar-inner">
-    <img class="topbar-icon" src="/seal-icon.png" alt="Azarasinet アイコン" width="128" height="128">
+    <img class="topbar-icon" src="/seal-icon.png" alt="" width="128" height="128">
+    <img class="topbar-wordmark" src="/azarasinet-logo.png" alt="azarasinet">
+    <span class="topbar-title">Azarasinet Slides</span>
     <a href="https://azarasi.f5.si/">あざらしSMP</a>
     <a href="https://minecraft-mcworld.com/273314/">あざらしPvP</a>
     <span class="spacer"></span>
