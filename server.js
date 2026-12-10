@@ -1,4 +1,17 @@
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// Azarasinet brand assets, shipped next to server.js. Loaded once at boot;
+// if a file is missing the page still works, only the image 404s.
+function loadAsset(name) {
+  try { return fs.readFileSync(path.join(__dirname, name)); } catch { return null; }
+}
+const ASSETS = {
+  '/azarasinet-logo.png': loadAsset('azarasinet-logo.png'),
+  '/seal-icon.png': loadAsset('seal-icon.png'),
+  '/favicon.png': loadAsset('seal-icon.png'),
+};
 
 const PORT = process.env.PORT || 3000;
 const UPSTASH_URL = (process.env.UPSTASH_URL || '').replace(/\/$/, '');
@@ -75,6 +88,13 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
+    if (req.method === 'GET' && Object.prototype.hasOwnProperty.call(ASSETS, url.pathname)) {
+      const buf = ASSETS[url.pathname];
+      if (!buf) { res.writeHead(404); return res.end('not found'); }
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+      return res.end(buf);
+    }
+
     if (url.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       return res.end('ok');
@@ -215,39 +235,122 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// Shared Azarasinet portal look: solid navy, white-ish text, light-blue
+// underlined links, thin ruled lines. No cards, shadows or gradients.
+const CHROME_CSS = `
+  :root {
+    color-scheme: dark;
+    --bg: #112460;
+    --ink: #f2f1ec;
+    --ink-soft: #c3c9dd;
+    --ink-faint: #97a0bd;
+    --accent: #6fc3f2;
+    --line: #46548a;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic UI", "Yu Gothic", Meiryo, system-ui, sans-serif;
+    font-size: 15.5px;
+    line-height: 1.9;
+    overflow-x: hidden;
+  }
+  a { color: var(--accent); text-decoration: underline; text-underline-offset: 0.15em; }
+  a:hover { color: var(--ink); }
+  img { max-width: 100%; }
+  .topbar { border-bottom: 1px solid var(--line); font-size: 0.82rem; line-height: 1.5; }
+  .topbar-inner {
+    max-width: 1060px; margin: 0 auto; padding: 0.55rem 1.5rem;
+    display: flex; flex-wrap: wrap; gap: 0.2rem 1.6rem; align-items: center;
+  }
+  .topbar-icon { display: block; width: 30px; height: 30px; border-radius: 20%; }
+  .topbar a { white-space: nowrap; }
+  .topbar .spacer { flex: 1; }
+  .wrap { max-width: 1060px; margin: 0 auto; padding: 0 1.5rem; }
+  .hero { padding: clamp(2.6rem, 6vw, 4rem) 0 0; }
+  .hero-logo { display: block; width: min(300px, 72vw); height: auto; }
+  h1 { font-size: 1.45rem; font-weight: 700; line-height: 1.5; margin: 1.6rem 0 0.6rem; }
+  h2 { font-size: 1.02rem; font-weight: 700; line-height: 1.6; margin: 0 0 1.1rem; }
+  section { margin-top: 3rem; max-width: 640px; }
+  section.wide { max-width: none; }
+  .lead { margin: 0; max-width: 640px; }
+  .note { font-size: 0.85rem; color: var(--ink-soft); }
+  label { display: block; font-size: 0.85rem; color: var(--ink-soft); margin: 1.2rem 0 0.3rem; line-height: 1.6; }
+  input[type=text], input[type=password] {
+    width: 100%; padding: 0.55rem 0.7rem; font-size: 1rem; line-height: 1.5;
+    background: #0d1c4d; color: var(--ink);
+    border: 1px solid var(--line); border-radius: 0;
+  }
+  input[type=text]::placeholder { color: var(--ink-faint); }
+  input[type=file] { font-size: 0.95rem; max-width: 100%; color: var(--ink-soft); }
+  button {
+    background: transparent; color: var(--accent);
+    border: 1px solid var(--accent); border-radius: 0;
+    padding: 0.55rem 1.6rem; font-size: 1rem; font-weight: 700;
+    margin-top: 1.4rem; cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--accent); color: var(--bg); }
+  button:disabled { opacity: .5; cursor: default; }
+  #preview { display: none; margin-top: 0.8rem; border: 1px solid var(--line); }
+  #msg { margin-top: 0.8rem; font-size: 0.92rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.2rem 1rem; }
+  .grid figure { margin: 0; min-width: 0; }
+  .grid img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+  .grid figcaption { font-size: 0.8rem; color: var(--ink-soft); margin-top: 0.3rem; line-height: 1.6; word-break: break-all; }
+  .grid button { margin-top: 0.4rem; padding: 0.3rem 0.9rem; font-size: 0.85rem; }
+  button.del { color: #ff9d9d; border-color: #ff9d9d; }
+  button.del:hover:not(:disabled) { background: #ff9d9d; color: var(--bg); }
+  footer {
+    margin-top: 4rem; padding: 1.6rem 0 3rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.85rem; color: var(--ink-soft);
+  }
+  footer p { margin: 0; }
+  @media (max-width: 720px) {
+    .wrap { padding: 0 1.15rem; }
+    .topbar-inner { padding-left: 1.15rem; padding-right: 1.15rem; }
+    .hero { padding-top: 2.2rem; }
+    section { margin-top: 2.6rem; }
+  }
+`;
+
+const TOPBAR = `<nav class="topbar" aria-label="サイト内リンク">
+  <div class="topbar-inner">
+    <img class="topbar-icon" src="/seal-icon.png" alt="Azarasinet アイコン" width="128" height="128">
+    <a href="https://azarasi.f5.si/">あざらしSMP</a>
+    <a href="https://minecraft-mcworld.com/273314/">あざらしPvP</a>
+    <span class="spacer"></span>
+    <a href="https://status.azarasi.f5.si">Status</a>
+  </div>
+</nav>`;
+
+const FOOTER = `<footer><p>© Azarasinet — あざらしの個人ネットワーク</p></footer>`;
+
 const PAGE = `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#112460">
 <title>スクショ投稿 | Azarasinet</title>
-<link rel="icon" href="/favicon.png">
-<style>
-  body { font-family: sans-serif; background: #f6f8fa; color: #1f2328; margin: 0; }
-  header { background: #16324f; color: #fff; padding: 14px 18px; font-weight: bold; }
-  header small { display: block; font-weight: normal; opacity: .8; font-size: 12px; letter-spacing: 2px; }
-  main { max-width: 640px; margin: 0 auto; padding: 18px; }
-  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 18px; }
-  label { display: block; font-size: 13px; color: #57606a; margin: 10px 0 4px; }
-  input[type=text], input[type=password] { width: 100%; box-sizing: border-box; padding: 9px; border: 1px solid #d0d7de; border-radius: 6px; font-size: 15px; }
-  input[type=file] { font-size: 15px; }
-  button { background: #16324f; color: #fff; border: 0; border-radius: 6px; padding: 11px 22px; font-size: 15px; margin-top: 14px; cursor: pointer; }
-  button:disabled { opacity: .5; }
-  #preview { max-width: 100%; border-radius: 6px; margin-top: 10px; display: none; }
-  #msg { margin-top: 10px; font-size: 14px; }
-  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .grid figure { margin: 0; }
-  .grid img { width: 100%; border-radius: 6px; border: 1px solid #d0d7de; }
-  .grid figcaption { font-size: 12px; color: #57606a; margin-top: 3px; word-break: break-all; }
-  .note { font-size: 12px; color: #57606a; }
-</style>
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/seal-icon.png">
+<style>${CHROME_CSS}</style>
 </head>
 <body>
-<header>Azarasinet スクショ投稿<small>AZARASINET</small></header>
-<main>
-  <div class="card">
-    <div>マイクラのスクリーンショットを投稿すると、Azarasinetのライブ配信でスライドショー表示されます。</div>
+${TOPBAR}
+<div class="wrap">
+  <header class="hero">
+    <img class="hero-logo" src="/azarasinet-logo.png" alt="Azarasinet ロゴ" width="640" height="124">
+    <h1>スクショ投稿</h1>
+    <p class="lead">マイクラのスクリーンショットを投稿すると、Azarasinetのライブ配信でスライドショー表示されます。</p>
     <p class="note">表示されるのは新しい順の10枚まで。11枚目が投稿されると、いちばん古いものはアーカイブに移ります（消えません）。</p>
+  </header>
+  <section aria-label="投稿フォーム">
     <label>画像（必須）</label>
     <input type="file" id="file" accept="image/*">
     <img id="preview" alt="">
@@ -257,12 +360,13 @@ const PAGE = `<!DOCTYPE html>
     <input type="text" id="caption" maxlength="60" placeholder="例：スポーン地点の夕日">
     <br><button id="send">投稿する</button>
     <div id="msg"></div>
-  </div>
-  <div class="card">
-    <div style="font-weight:bold; margin-bottom:10px;">いまスライドショー中の10枚</div>
+  </section>
+  <section aria-labelledby="gallery-heading">
+    <h2 id="gallery-heading">いまスライドショー中の10枚</h2>
     <div class="grid" id="gallery"></div>
-  </div>
-</main>
+  </section>
+  ${FOOTER}
+</div>
 <script>
 let jpegData = null;
 const fileEl = document.getElementById('file');
@@ -330,40 +434,45 @@ const ADMIN_PAGE = `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#112460">
 <title>管理 | Azarasinet スクショ投稿</title>
-<style>
-  body { font-family: sans-serif; background: #f6f8fa; color: #1f2328; margin: 0; }
-  header { background: #16324f; color: #fff; padding: 14px 20px; font-weight: bold; }
-  main { max-width: 880px; margin: 20px auto; padding: 0 16px; }
-  .card { background: #fff; border: 1px solid #d0d7de; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
-  input[type=password] { padding: 8px; border: 1px solid #d0d7de; border-radius: 6px; width: 240px; }
-  button { background: #16324f; color: #fff; border: 0; padding: 9px 18px; border-radius: 6px; cursor: pointer; }
-  button.del { background: #b62324; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-  figure { margin: 0; }
-  figure img { width: 100%; border-radius: 6px; border: 1px solid #d0d7de; }
-  figcaption { font-size: 12px; color: #57606a; margin: 4px 0 6px; word-break: break-all; }
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/seal-icon.png">
+<style>${CHROME_CSS}
+  .grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); }
+  .key-row { display: flex; flex-wrap: wrap; gap: 0.8rem; align-items: flex-end; }
+  .key-row input[type=password] { width: min(280px, 100%); }
+  .key-row button { margin-top: 0; }
+  #msg { color: #ff9d9d; }
 </style>
 </head>
 <body>
-<header>Azarasinet スクショ投稿 — 管理</header>
-<main>
-  <div class="card">
-    <label>管理キー</label><br>
-    <input type="password" id="key" placeholder="管理キー">
-    <button id="load">読み込む</button>
-    <div id="msg" style="margin-top:8px; color:#b62324;"></div>
-  </div>
-  <div class="card">
-    <div style="font-weight:bold; margin-bottom:10px;">投稿一覧（スライド表示中・新しい順）</div>
+${TOPBAR}
+<div class="wrap">
+  <header class="hero">
+    <img class="hero-logo" src="/azarasinet-logo.png" alt="Azarasinet ロゴ" width="640" height="124">
+    <h1>スクショ投稿 — 管理</h1>
+  </header>
+  <section aria-label="管理キー">
+    <label for="key">管理キー</label>
+    <div class="key-row">
+      <input type="password" id="key" placeholder="管理キー">
+      <button id="load">読み込む</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+  <section class="wide" aria-labelledby="list-heading">
+    <h2 id="list-heading">投稿一覧（スライド表示中・新しい順）</h2>
     <div class="grid" id="list"></div>
-  </div>
-  <div class="card">
-    <div style="font-weight:bold; margin-bottom:10px;">アーカイブ（スライドから外れた投稿）</div>
+  </section>
+  <section class="wide" aria-labelledby="archive-heading">
+    <h2 id="archive-heading">アーカイブ（スライドから外れた投稿）</h2>
     <div class="grid" id="archive"></div>
-  </div>
-</main>
+  </section>
+  ${FOOTER}
+</div>
 <script>
 const key = () => document.getElementById('key').value;
 function card(im, archived) {
